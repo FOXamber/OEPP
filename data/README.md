@@ -20,16 +20,20 @@ hf download zhongyangchuwu/OEPP-Dataset --repo-type dataset --local-dir oepp-dow
 (cd oepp-download && sha256sum -c SHA256SUMS.txt)
 ```
 
-Continue after the checksums pass. Extract the bundles your run needs:
+Continue after the checksums pass. From the repository root, extract the bundles
+needed for a run:
 
 ```bash
+# Precomputed visual features (VideoCLIP and S3D)
+tar -xf oepp-download/oepp_features.tar -C data
+tar -xf oepp-download/oepp_s3d_features.tar -C data
+
+# Embedding diagnostics (Appendix G)
+tar -xf oepp-download/oepp_embedding_diagnostics.tar -C data
+
+# Source videos (only needed to extract Table V endpoint frames)
 mkdir -p data/videos
 cat oepp-download/oepp_videos.tar.part_* | tar -xf - -C data/videos
-for archive in oepp_features.tar mllm_frames.tar oepp_embedding_diagnostics.tar; do
-    if [ -f "oepp-download/$archive" ]; then
-        tar -xf "oepp-download/$archive" -C data
-    fi
-done
 ```
 
 Each full video part is 5 GB (decimal). Concatenate the numbered parts in order;
@@ -43,7 +47,7 @@ data/
 ├── videos/{COIN,CrossTask}/          # source dataset hierarchy, with MP4 files
 ├── features/
 │   ├── videoclip/                   # COIN_<video_id>.npy, CrossTask_<video_id>.npy
-│   └── s3d/                         # S3D features, if included
+│   └── s3d/                         # COIN and CrossTask S3D feature files
 ├── mllm/
 │   ├── manifests/{t3,t4}.jsonl       # frozen label and endpoint manifests, no predictions
 │   └── frames/                      # verified endpoint JPEGs, named by SHA-256
@@ -51,18 +55,20 @@ data/
     └── {t3,t4}/{transformer,mlp,pdpp}/   # embeddings or per-step diagnostic tables
 ```
 
-S3D input files contain a `frames_features` array. Use
+VideoCLIP files are loaded from `<dataset>_<video_id>.npy` in
+`data/features/videoclip` by default; override that directory with
+`OEPP_VIDEOCLIP_ROOT`. S3D files use
 `<task_name>_<task_id_old>_<video_id>.npy` for COIN and
-`<task_id_old>_<video_id>.npy` for CrossTask. To use features elsewhere, set
-`OEPP_VIDEOCLIP_ROOT`, `OEPP_COIN_S3D_ROOT`, or `OEPP_CROSSTASK_S3D_ROOT`.
-
-Baseline runs require one visual feature array per video in the selected split.
+`<task_id_old>_<video_id>.npy` for CrossTask. Both default to
+`data/features/s3d`; override COIN and CrossTask separately with
+`OEPP_COIN_S3D_ROOT` and `OEPP_CROSSTASK_S3D_ROOT`. The official S3D files are
+pickled dictionaries containing a `frames_features` array of shape
+`[frames, 512]`. Baseline runs require one visual feature array per video in
+the selected split.
 
 ## Prepare Table V frames
 
-If `mllm_frames.tar` is available, the extraction above installs its manifests
-and images. Otherwise, extract the source videos and run from the code
-repository root:
+Extract the source videos as shown above, then run from the code repository root:
 
 ```bash
 python -m pip install 'opencv-python-headless>=4.8,<4.12' Pillow
