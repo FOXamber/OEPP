@@ -1,0 +1,14 @@
+{
+  "source": "Appendix G, Fig. S2 and accompanying text (published precision)",
+  "split": "Split I",
+  "windows": {"3": {"base": 1138, "novel": 1691}, "4": {"base": 888, "novel": 1297}},
+  "top1_unit": "fraction",
+  "rows": [
+    {"horizon": 3, "model": "transformer", "base": {"cosine": 0.559, "mse": 0.0153}, "novel": {"cosine": 0.341, "mse": 0.0195, "candidate_margin": -0.103, "top1": 0.3739}},
+    {"horizon": 3, "model": "mlp", "base": {"cosine": 0.543, "mse": 0.0180}, "novel": {"cosine": 0.329, "mse": 0.0207}},
+    {"horizon": 3, "model": "pdpp", "base": {"cosine": 0.801, "mse": 0.0084}, "novel": {"cosine": 0.600, "mse": 0.0175, "candidate_margin": -0.142, "top1": 0.3369}},
+    {"horizon": 4, "model": "transformer", "base": {"cosine": 0.495, "mse": 0.0176}, "novel": {"cosine": 0.329, "mse": 0.0204}},
+    {"horizon": 4, "model": "mlp", "base": {"cosine": 0.491, "mse": 0.0183}, "novel": {"cosine": 0.302, "mse": 0.0208}},
+    {"horizon": 4, "model": "pdpp", "base": {"cosine": 0.777, "mse": 0.0093}, "novel": {"cosine": 0.595, "mse": 0.0177}}
+  ]
+}

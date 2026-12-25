@@ -1,68 +1,154 @@
 # Open-Event Procedure Planning in Instructional Videos
 
-*[Yilu WU]*<sup>1</sup>, 
-*[Hanlin Wang]*<sup>1</sup>, 
-*[Jing Wang]*<sup>1</sup>, 
-*[Limin Wang]*<sup>1</sup>
+Yilu Wu, Hanlin Wang, Jiarui Han, Jing Wang, Chenhui Zhu, and Limin Wang
 
-<sup>1</sup>State Key Laboratory for Novel Software Technology, Nanjing University
+Open-event procedure planning (OEPP) asks a planner to infer an ordered sequence
+of actions from start and goal observations. The planner learns from **Base**
+events and is evaluated on both Base events and previously unseen **Novel** events.
+The benchmark draws on instructional videos from COIN and CrossTask.
 
-<p align = "center"> 
-<img src="img\\intro-sample.png"  width="600" />
-</p>
+![A planner trained on car-key battery replacement transfers the procedure to a TV remote.](img/intro-sample.png)
 
-**Abstract** : Given the current visual observations, the traditional procedure planning task in instructional videos requires a model to generate goal-directed plans within a given action space. 
-All previous methods for this task conduct training and inference under the same action space, and they can only plan for pre-defined events in the training set. We argue this setting is not applicable for human assistance in real lives and aim to propose a more general and practical planning paradigm. 
-Specifically, in this paper, we introduce a new task named Open-event Procedure Planning (OEPP), which extends the traditional procedure planning to the open-event setting. OEPP aims to verify whether a planner can transfer the learned knowledge to similar events that have not been seen during training. 
-We rebuild a new benchmark of OpenEvent for this task based on existing datasets and divide the events involved into base and novel parts. During the data collection process, we carefully ensure the transfer ability of procedural knowledge for base and novel events by evaluating the similarity between the descriptions of different event steps with multiple stages. 
-Based on the collected data, we further propose a simple and general framework specifically designed for OEPP, and conduct extensive study with various baseline methods, providing a detailed and insightful analysis on the results for this task.
+## Install and get the data
 
-## Dataset
-Our data splits and annotations are under `data`.
+From the repository root, create an environment with Python 3.12 and install
+the core requirements. Use a CUDA-enabled PyTorch build for GPU training.
+Before downloading, accept the terms on the [dataset page](https://huggingface.co/datasets/zhongyangchuwu/OEPP-Dataset) and sign in to the CLI with the same account.
 
-| **File**                             | **Description**    |
-|--------------------------------------|--------------------|
-| data/train_train_base_dataset_1.json | train dataset      |
-| data/train_train_val_dataset_1.json  | val dataset        |
-| data/novel_dataset_1.json            | test novel dataset |
-| data/test_base_dataset_1.json        | test base dataset  |
-| data/base_action_pool_1.json         | base action pool   |
-| data/novel_action_pool_1.json        | novel action pool  |
-| data/total_action_pool_1.json        | total action pool  |
-| data/task_info.json                  | event info         |
+```bash
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m pip install huggingface_hub
+hf auth login
+hf download zhongyangchuwu/OEPP-Dataset --repo-type dataset --local-dir oepp-download
+(cd oepp-download && sha256sum -c SHA256SUMS.txt)
+```
 
-## Install Dependecny
+Once all checksums pass, extract the precomputed features for baseline runs:
 
-`conda create --name oepp python=3.9`
+```bash
+tar -xf oepp-download/oepp_features.tar -C data
+```
 
-`conda activate oepp`
+The [data guide](data/README.md) covers the other bundles and the expected paths.
 
-`pip3 install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu118`
+## Train and evaluate the baselines
 
-`pip install -r requirements.txt`
+These commands use a CUDA GPU, VideoCLIP features, and Split I. For Split II,
+pass `--split 2` to the training command and use a different output directory.
+In `train.py`, `--split` overrides the YAML value.
 
-## Download features
+```bash
+python train.py --config MLP_config.yaml --output-dir results/mlp
+python train.py --config attention_config.yaml --output-dir results/transformer
+python eval.py --config results/mlp/config.yaml
+python eval.py --config results/transformer/config.yaml
+```
 
-Download the features [link](https://drive.google.com/drive/folders/1IKrEnPhIvQhBN-tiIvtn_bG6EtDE8bNs?usp=drive_link)
-and modify the path to the features in the `dataset/dataset.py Line51-62`.
-The S3D feature is extracted by [P3IV](https://github.com/JoeHEZHAO/procedure-planing).
-Note that our videoclip features are currently only available for OEPP. We will release the complete features as soon as possible.
+Train PDPP* on a CUDA GPU and evaluate the saved checkpoint separately:
 
-## Training
+```bash
+CUDA_VISIBLE_DEVICES=0 python pdpp_train.py --multiprocessing-distributed \
+  --evaluate --split 1 --horizon 3 --checkpoint_dir pdpp-t3 \
+  --epochs 200 --batch_size 32 --batch_size_val 32 --num_thread_reader 0 \
+  --para_ce 1.0 --para_mse 0.2 --seed 42
+CUDA_VISIBLE_DEVICES=0 python pdpp_train.py --eval-only \
+  --split 1 --horizon 3 --checkpoint_dir pdpp-t3 \
+  --batch_size_val 32 --num_thread_reader 0 --seed 42
+```
 
-### MLP-based 
-You can run the code using the following command, and the results will be in `results/MLP`.
+See the [data guide](data/README.md#download-and-verify) for feature paths and
+`--help` for run settings. When changing the horizon, use a new output directory
+and evaluate with the corresponding checkpoint and config.
 
-`python train.py --config=MLP_config.yaml`
+## Evaluate multimodal language models
 
-### Transformer-based 
+Follow the [data guide](data/README.md#prepare-table-v-frames) to prepare the six
+endpoint images for each Table V window. Set the provider's environment variable
+using [`.env.example`](.env.example) as a reference; the scripts do not load a
+`.env` file. The examples use OpenRouter; `openai` and `gemini` are also available.
 
-You can run the code using the following command, and the results will be in `results/attention`.
+| File | Paper setting |
+|---|---|
+| [`appendix_e.json`](mllm/prompts/appendix_e.json) | Appendix E's GPT prompt and example response; reference only. |
+| [`table_v.json`](mllm/prompts/table_v.json) | Table V, six-image Base evaluation, separate action pool. |
+| [`table_v_novel.json`](mllm/prompts/table_v_novel.json) | Table V, six-image Novel evaluation, separate action pool. |
+| [`paired.json`](mllm/prompts/paired.json) | Section V-C candidate-pool comparison; same prompt for both pool settings. |
+| [`pools.json`](mllm/prompts/pools.json) | Ordered action lists for Table V and the Section V-C separate/161-action comparison. |
 
-`python train.py --config=attention_config.yaml`
+```bash
+VISION_MODEL='qwen/qwen3.5-397b-a17b'
+MANIFEST=data/mllm/manifests/t3.jsonl
 
-### PDPP*
+# Table V: original prompt and separate Base and Novel action pools.
+python -m mllm.eval_mllm --manifest "$MANIFEST" --frames-root data/mllm \
+  --protocol table-v --pool-mode separate --provider openrouter --model "$VISION_MODEL" \
+  --output outputs/table-v-t3.jsonl
+python -m mllm.score --manifest "$MANIFEST" --protocol table-v --pool-mode separate \
+  --predictions outputs/table-v-t3.jsonl
 
-You can run the code using the following command, and the results will be in `log`. You can use TensorBoard to view the results.
+# Paired comparison: the only change between arms is the candidate pool.
+for pool in separate union; do
+    python -m mllm.eval_mllm --manifest "$MANIFEST" --frames-root data/mllm \
+      --protocol paired --pool-mode "$pool" --provider openrouter \
+      --model qwen/qwen3.5-397b-a17b --openrouter-route deepinfra/fp8 \
+      --disable-reasoning --temperature 0 --max-tokens 4096 \
+      --output "outputs/paired-t3-$pool.jsonl"
+    python -m mllm.score --manifest "$MANIFEST" --protocol paired --pool-mode "$pool" \
+      --predictions "outputs/paired-t3-$pool.jsonl"
+done
+```
 
-`CUDA_VISIBLE_DEVICES=0 python pdpp_train.py --multiprocessing-distributed --num_thread_reader=1 --cudnn_benchmark=1 --pin_memory --checkpoint_dir=whl --resume --dist-url='tcp://localhost:21723' --horizon=3 --feat='videoclip' --split=1 --para_mse=0.2 --para_ce=1.0 --lr=0.0005 --batch_size=32 --batch_size_val=32 --evaluate`
+Repeat with the `t4.jsonl` manifest and distinct output filenames for four actions.
+The paired protocol uses the same example-free prompt and the same three images
+at each endpoint in both arms. `separate` uses the 122-action Base and 55-action
+Novel pools; `union` presents all 161 actions to both partitions. The example
+pins the OpenRouter route used in the paper. If that route is unavailable,
+omit `--openrouter-route deepinfra/fp8` in both runs to use the default routing;
+results may differ. The scoring script reports Success Rate (SR), positional
+accuracy (Acc), and mean set intersection-over-union (mIoU).
+Use `--strict-pool` to assign zero to windows containing any out-of-pool action.
+
+## Reproduce the embedding diagnostics (Appendix G)
+
+Extract `oepp_embedding_diagnostics.tar`, or supply raw embeddings or per-step
+CSV tables with the [documented layout](data/README.md):
+
+```bash
+python analysis/embedding_diag.py --input-root data/embedding_diagnostics \
+  --output-dir outputs/embedding_diagnostics --horizons 3
+```
+
+The script reports cosine similarity and mean squared error against the aligned
+ground-truth action embedding. Candidate margin is the ground-truth cosine
+score minus the highest incorrect candidate score; top-1 accuracy measures the
+share of steps assigned the right action. Results are grouped by horizon,
+model (Transformer, MLP, PDPP*), and Base/Novel partition. Include `4` in
+`--horizons` if the corresponding per-step inputs are available.
+
+To plot the paper's rounded cosine similarity and MSE values for both horizons
+without any embedding files, run:
+
+```bash
+python analysis/embedding_diag.py --reference-only --output-dir outputs/embedding_reference
+```
+
+## Acknowledgments and license
+
+We thank the [COIN](https://coin-dataset.github.io/) and
+[CrossTask](https://github.com/DmZhukov/CrossTask) authors for releasing their
+benchmarks, and the [P3IV](https://github.com/JoeHEZHAO/procedure-planing) and
+[PDPP](https://github.com/MCG-NJU/PDPP) authors for their baseline work. The code
+is licensed under the [MIT License](LICENSE). Dataset assets are for academic
+research only and are subject to the original rights holders' terms.
+
+## Citation
+
+```bibtex
+@unpublished{wu-oepp,
+  title   = {Open-Event Procedure Planning in Instructional Videos},
+  author  = {Wu, Yilu and Wang, Hanlin and Han, Jiarui and Wang, Jing and Zhu, Chenhui and Wang, Limin},
+  note    = {Manuscript}
+}
+```

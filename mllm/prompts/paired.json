@@ -1,0 +1,9 @@
+{
+  "system_messages": [
+    "You are an expert in action planning for instructional videos. Infer the action sequence that leads from the start state to the goal state.",
+    "Choose only from these actions: {candidate_action_list}"
+  ],
+  "user_start": "Infer exactly {T} actions from the given action pool. Actions may repeat. The start images:",
+  "user_end": "The end images:",
+  "user_output": "Return exactly {T} lines numbered 1 through {T}. Each line must be in the form '<number>. <action name>'. Copy every action name exactly from the supplied action pool. Output only the numbered sequence."
+}

@@ -1,6 +1,3 @@
-# @Author:Yilu Wu
-# @Time:2024/2/26
-# @Description:
 
 import torch.nn
 

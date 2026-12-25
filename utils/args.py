@@ -1,7 +1,7 @@
 import argparse
 
 
-def get_args(description='whl'):
+def get_args(description='Train or evaluate the OEPP PDPP baseline.'):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument('--checkpoint_root',
                         type=str,
@@ -13,8 +13,11 @@ def get_args(description='whl'):
                         help='log dir root')
     parser.add_argument('--checkpoint_dir',
                         type=str,
-                        default='',
-                        help='checkpoint model folder')
+                        default='pdpp',
+                        help='run folder within the checkpoint and log roots')
+    parser.add_argument('--checkpoint', help='Epoch checkpoint for --resume, or a checkpoint with EMA weights for --eval-only')
+    parser.add_argument('--eval-only', action='store_true',
+                        help='Evaluate the saved EMA model on Base and Novel test sets without training')
     parser.add_argument('--optimizer',
                         type=str,
                         default='adam',
@@ -113,8 +116,9 @@ def get_args(description='whl'):
                         help='')
     parser.add_argument('--feat',
                         type=str,
-                        default='videoclip',  # 1536
-                        help='')
+                        choices=('s3d', 'videoclip'),
+                        default='videoclip',
+                        help='observation features')
     parser.add_argument('--n_diffusion_steps',
                         type=int,
                         default=200,
@@ -123,23 +127,10 @@ def get_args(description='whl'):
                         type=int,
                         default=200,
                         help='training_steps_per_epoch')
-    parser.add_argument('--root',
-                        type=str,
-                        default="/data0/wanghanlin/planning_diffusion/dataset/crosstask/",
-                        help='root path of dataset crosstask')
-    parser.add_argument('--json_path_train',
-                        type=str,
-                        default="/data1/wanghanlin/diffusion_planning/jsons_crosstask105/sliding_window_cross_task_data_False_3_new_task_id_73.json",
-                        help='path of the generated json file for train')
-    parser.add_argument('--json_path_val',
-                        type=str,
-                        default="/data1/wanghanlin/diffusion_planning/jsons_crosstask105/sliding_window_cross_task_data_True_3_new_task_id_73_with_event_class.json",
-                        help='path of the generated json file for val')
-
     parser.add_argument('--epochs', default=120, type=int, metavar='N',
                         help='number of total epochs to run')
-    parser.add_argument('--split', default=1, type=int, metavar='N',
-                        help='number of total epochs to run')
+    parser.add_argument('--split', default=1, type=int, choices=(1, 2),
+                        help='data split (1: paper split; 2: alternate split)')
     parser.add_argument('--para_mse', default=0.5, type=float, metavar='weight',
                         help='')
     parser.add_argument('--para_ce', default=0.5, type=float, metavar='weight',
@@ -151,7 +142,7 @@ def get_args(description='whl'):
     parser.add_argument('--resume', dest='resume', action='store_true',
                         help='resume training from last checkpoint')
     parser.add_argument('-e', '--evaluate', dest='evaluate', action='store_true',
-                        help='evaluate model on validation set')
+                        help='evaluate on validation and test sets during training')
     parser.add_argument('--pretrained', dest='pretrained', action='store_true',
                         help='use pre-trained model')
     parser.add_argument('--pin_memory', dest='pin_memory', action='store_true',
@@ -176,4 +167,8 @@ def get_args(description='whl'):
                              'fastest way to use PyTorch for either single node or '
                              'multi node data parallel training')
     args = parser.parse_args()
+    if args.eval_only and args.resume:
+        parser.error('--eval-only cannot be combined with --resume')
+    if args.checkpoint and not (args.eval_only or args.resume):
+        parser.error('--checkpoint requires --resume or --eval-only')
     return args

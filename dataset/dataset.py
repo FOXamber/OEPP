@@ -1,8 +1,30 @@
-
 import torch
 import os
 import json
 import numpy as np
+
+
+FEATURES = {
+    's3d': (512, 's3d_action_feat_dict.json'),
+    'videoclip': (768, 'vc_action_feat_dict.json'),
+}
+
+
+def load_action_embeddings(root, feature):
+    try:
+        dimension, filename = FEATURES[feature]
+    except KeyError:
+        raise ValueError(f"Unsupported feature {feature!r}; choose 's3d' or 'videoclip'") from None
+    with open(os.path.join(root, filename), encoding='utf-8') as f:
+        return dimension, json.load(f)
+
+
+def load_action_pool(root, split, pool):
+    filename = 'total_action_pool.json' if pool == 'total' else f'{pool}_action_pool_{split}.json'
+    with open(os.path.join(root, filename), encoding='utf-8') as f:
+        return json.load(f)
+
+
 class Video(torch.utils.data.Dataset):
     def __init__(self,
                  root,
@@ -14,30 +36,19 @@ class Video(torch.utils.data.Dataset):
         self.is_val = is_val
         self.feat = feat
         self.M = 3
-        if self.feat == 's3d':
-            self.zeros_frame = torch.zeros(512)
-        elif self.feat == 'videoclip':
-            self.zeros_frame = torch.zeros(768)
-        else:
-            self.zeros_frame = torch.zeros(512)
+        self.zeros_frame = torch.zeros(FEATURES[feat][0])
 
-
-        #读取json文件
-        if self.is_val == 0:#train
-            video_json = 'train_train_base_dataset_' + str(self.split) + '.json'
-        elif self.is_val == 1:#test_novel
-            video_json = 'novel_dataset_' + str(self.split) + '.json'
-        elif self.is_val == 2:#test_base
-            video_json = 'test_base_dataset_' + str(self.split) + '.json'
-        elif self.is_val == 3:#val
-            video_json = 'train_val_base_dataset_' + str(self.split) + '.json'
+        partition = (
+            'train_train_base_dataset',
+            'novel_dataset',
+            'test_base_dataset',
+            'train_val_base_dataset',
+        )[self.is_val]
+        video_json = f'{partition}_{self.split}.json'
         video_json_dir = os.path.join(self.root, video_json)
-        if os.path.exists(video_json_dir):
-            with open(video_json_dir, 'r') as f:
-                self.json_data = json.load(f)
-            print('Loaded {}'.format(video_json_dir))
-        else:
-            print("no json data")
+        with open(video_json_dir, encoding='utf-8') as f:
+            self.json_data = json.load(f)
+        print('Loaded {}'.format(video_json_dir))
 
 
     def __len__(self):
@@ -49,18 +60,17 @@ class Video(torch.utils.data.Dataset):
         # feature path
         if self.feat == 's3d':
             if video_id['dataset'] == 'COIN':
-                name = video_id['task_name'] + '_' + str(video_id['task_id_old']) + '_' + video_id['vid'] + '.npy'
-                images_d = np.load(os.path.join('/data0/wuyilu/data/COIN/full_npy', name), encoding='bytes', allow_pickle=True)  #T*512
-                images = images_d['frames_features']
+                name = f"{video_id['task_name']}_{video_id['task_id_old']}_{video_id['vid']}.npy"
+                feature_root = os.environ.get('OEPP_COIN_S3D_ROOT', 'data/features/s3d')
             else:
-                name = video_id['task_id_old']+'_'+video_id['vid'] + '.npy'
-                images_d = np.load(os.path.join('/data0/wuyilu/data/ori_processed_data', name), encoding='bytes',
-                                   allow_pickle=True)
-                images = images_d['frames_features']
+                name = f"{video_id['task_id_old']}_{video_id['vid']}.npy"
+                feature_root = os.environ.get('OEPP_CROSSTASK_S3D_ROOT', 'data/features/s3d')
+            with np.load(os.path.join(feature_root, name), allow_pickle=False) as features:
+                images = features['frames_features']
         elif self.feat == 'videoclip':
             name = video_id['dataset'] + '_' + video_id['vid'] + '.npy'
-            images = np.load(os.path.join('/data0/wuyilu/data/OEPP_videoclip', name))
-        # print(images.shape)
+            feature_root = os.environ.get('OEPP_VIDEOCLIP_ROOT', 'data/features/videoclip')
+            images = np.load(os.path.join(feature_root, name), allow_pickle=False)
 
         start_frames_list = []
         end_frames_list = []
@@ -115,12 +125,10 @@ class Seq_action(torch.utils.data.Dataset):
         self.videos = Video(root=self.root, split=self.split, feat= self.feat,is_val=self.is_val)
         self.seq_list = []
         print("len of videos: ", len(self.videos))
-        if self.feat == 'videoclip':
-            with open('data/vc_action_feat_dict.json') as f:
-                self.actions_text_dict = json.load(f)
-        elif self.feat == 's3d':
-            with open('data/s3d_action_feat_dict.json') as f:
-                self.actions_text_dict = json.load(f)
+        _, self.actions_text_dict = load_action_embeddings(self.root, self.feat)
+        pool = 'total' if self.is_total else 'novel' if self.is_val == 1 else 'base'
+        self.action_pool = load_action_pool(self.root, self.split, pool)
+        self.action_indices = {action: index for index, action in enumerate(self.action_pool)}
 
         for video in self.videos:
             vid, start_frames_list, end_frames_list , action_list = video
@@ -146,22 +154,8 @@ class Seq_action(torch.utils.data.Dataset):
                     self.seq_list.append({'vid':vid, 'start_frames': start_f, 'end_frames': end_f, 'actions': actions})
         print("total sequences length:",len(self.seq_list))
 
-    def get_labels(self,actions):
-        if self.is_val == 0 or self.is_val == 2 or self.is_val == 3:  # 训练集和验证集是train_action_pool
-            with open('data/base_action_pool_' + str(self.split) + '.json') as f:
-                self.action_pool = json.load(f)
-        else:
-            with open('data/novel_action_pool_' + str(self.split) + '.json') as f:
-                self.action_pool = json.load(f)
-        if self.is_total == 1:
-            with open('data/total_action_pool.json') as f:
-                self.action_pool = json.load(f)
-        l = torch.zeros(self.T,dtype=int)
-        for index in range(len(actions)):
-            for i in range(len(self.action_pool)):
-                if actions[index] == self.action_pool[i]:
-                    l[index] = torch.tensor(i)
-        return l
+    def get_labels(self, actions):
+        return torch.tensor([self.action_indices[action] for action in actions], dtype=torch.long)
     def get_action_tensor(self,action_list):
         tensor_list = []
         for action in action_list:
@@ -183,8 +177,3 @@ class Seq_action(torch.utils.data.Dataset):
         labels = self.get_labels(action_list)
         mid_labels = labels[1:-1]
         return vid, start_frames,end_frames,start_end_frames,action_list,action_tensor,mid_action_list,labels,mid_labels
-
-
-
-if __name__ == '__main__':
-    train_dataset = Seq_action(root='/data0/wuyilu/otpp/data_p_1114', split=1,T=6, feat='videoclip',is_pad=0, is_total=0, is_val=0)

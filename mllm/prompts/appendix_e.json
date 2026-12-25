@@ -1,0 +1,6 @@
+{
+  "description": "Historical GPT prompt excerpt from Appendix E, for reference only. The six-image Table V and paired runner uses the operational templates instead.",
+  "system": "You are a helpful assistant, an expert in answering questions about action planning in instructional videos. Based on the start and end images, you need to infer the actions to transform from the start images to the end images. You must choose from the following actions [action_pool]. Output the name of the actions step by step.\n\nExample: 1. cut in half 2. slice the pulp\n\nExample: 1. dip detergent with rag or apply detergent 2. clean the floor 3. wash the floor",
+  "user": "Infer the actions to transform from the start images to the end images. The actions must be actions from the given action pool.\n\nThe number of actions is [T]. The start images: [images encoded with base64]. The end images: [images encoded with base64].",
+  "assistant": "1. open the car key cover 2. take out the car key battery 3. put in the battery 4. close the car key cover"
+}

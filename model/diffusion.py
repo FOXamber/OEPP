@@ -207,5 +207,7 @@ class GaussianDiffusion(nn.Module):
         t = torch.randint(0, self.n_timesteps, (batch_size,), device=x.device).long()   # for diffusion
         return self.p_losses(x, cond, t)
 
-    def forward(self, cond, length, if_jump=False):
+    def forward(self, cond, length=None, if_jump=False, *, training_input=None):
+        if training_input is not None:
+            return self.loss(training_input, cond)
         return self.p_sample_loop(cond, length, if_jump)
