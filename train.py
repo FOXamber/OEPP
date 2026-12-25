@@ -1,20 +1,11 @@
-
-import torch
-import yaml
 import os
-import json
-import random
 import argparse
-import numpy as np
 from datetime import datetime
 
 
-from dataset.dataset import Seq_action
-from model.MLP import MLP
-from model.attention import TransformerEncoder
-
-
 def get_text_tensor(action_pool, action_text_dict):
+    import torch
+
     text_list = []
     for action in action_pool:
         text_embedding = torch.tensor(action_text_dict[action])
@@ -22,84 +13,53 @@ def get_text_tensor(action_pool, action_text_dict):
     text_tensor = torch.cat([tensor for tensor in text_list], dim=0)
     return text_tensor
 
-
-def task_match(gt_action, pre_action, task_info):
-    is_match = 0
-    for task in task_info:
-        gt_true = 0
-        pre_true = 0
-        action_list = task_info[task]['action_list']
-        for action in action_list:
-            if gt_action == action:
-                gt_true = 1
-            if pre_action == action:
-                pre_true = 1
-        if gt_true == 1 and pre_true == 1:
-            is_match = 1
-    return is_match
-
-
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--config', type=str, default="attention_config.yaml")
+    parser = argparse.ArgumentParser(description='Train an OEPP MLP or Transformer baseline.')
+    parser.add_argument('--config', default='attention_config.yaml', help='Training YAML file')
+    parser.add_argument('--split', type=int, choices=(1, 2), help='Override the split in the config')
+    parser.add_argument('--output-dir', help='New run directory (default: results/<model>/<timestamp>)')
 
-    #
     args = parser.parse_args()
+
+    import random
+    import torch
+    import yaml
+
+    from dataset.dataset import Seq_action, load_action_embeddings, load_action_pool
+    from model.MLP import MLP
+    from model.attention import TransformerEncoder
 
 
     with open(args.config,'r') as file:
         config = yaml.safe_load(file)
 
 
-    split = config['split']
+    split = args.split if args.split is not None else config['split']
+    if split not in (1, 2):
+        parser.error('split must be 1 or 2')
+    config['split'] = split
     T = config['T']
     is_pad = config['is_pad']
     feat = config['feature']
     model_n = config['model']['model_n']
     epochs = config['training']['epochs']
+    if epochs < 1:
+        raise ValueError('training.epochs must be positive')
 
     random_seed = config['seed']
     torch.manual_seed(random_seed)
     random.seed(random_seed)
 
-    output_dir = os.path.join('results', model_n,datetime.now().strftime("%m%d%H%M%S"))
-    os.makedirs(output_dir)
-    output_config = yaml.dump(config)
-    with open(os.path.join(output_dir,'config.yaml'),'w') as file:
-        file.write(output_config)
-
-
-    with open('data/task_info.json') as f:
-        task_info = json.load(f)
-    with open('data/base_action_pool_' + str(split) + '.json') as f:
-        train_action_pool = json.load(f)
-    with open('data/novel_action_pool_' + str(split) + '.json') as f:
-        test_action_pool = json.load(f)
-    with open('data/total_action_pool.json') as f:
-        total_action_pool = json.load(f)
+    train_action_pool = load_action_pool('data', split, 'base')
+    test_action_pool = load_action_pool('data', split, 'novel')
     print("train_action_pool_size: ", len(train_action_pool))
     print("test_action_pool_size: ", len(test_action_pool))
-    print("total_action_pool_size: ", len(total_action_pool))
 
-    if feat == 's3d':
-        with open('data/s3d_action_feat_dict.json') as f:
-            actions_text_dict = json.load(f)
-        feat_dim = 512
-    elif feat == 'videoclip':
-        with open('data/vc_action_feat_dict.json') as f:
-            actions_text_dict = json.load(f)
-        feat_dim = 768
-    else:
-        with open('data/action_feat_dict.json') as f:
-            actions_text_dict = json.load(f)
-        feat_dim = 512
-
+    feat_dim, actions_text_dict = load_action_embeddings('data', feat)
     train_text_tensor = get_text_tensor(train_action_pool, actions_text_dict).cuda()
     test_text_tensor = get_text_tensor(test_action_pool, actions_text_dict).cuda()
-    total_text_tensor = get_text_tensor(total_action_pool, actions_text_dict).cuda()
     print(train_text_tensor.shape)
     print(test_text_tensor.shape)
-    print(total_text_tensor.shape)
 
     train_train_dataset = Seq_action(root='data/',split=split,feat=feat, T=T, is_pad=is_pad, is_total=0, is_val=0)
     test_novel_dataset = Seq_action(root='data/',split=split, feat=feat, T=T, is_pad=is_pad, is_total=0, is_val=1)
@@ -110,9 +70,9 @@ if __name__ == '__main__':
     print("train_train: ",len(train_train_dataset))
     print("test_base: ",len(test_base_dataset))
     print("test_novel: ",len(test_novel_dataset))
-    print("train_tcal: ",len(train_val_dataset))
+    print("validation: ", len(train_val_dataset))
 
-    train_train_loader = torch.utils.data.DataLoader(dataset=train_train_dataset, batch_size=256, shuffle=True, drop_last=False)
+    train_train_loader = torch.utils.data.DataLoader(dataset=train_train_dataset, batch_size=config['training']['batch_size'], shuffle=True, drop_last=False)
     test_base_loader = torch.utils.data.DataLoader(dataset=test_base_dataset, batch_size=1, shuffle=False, drop_last=False)
     test_novel_loader = torch.utils.data.DataLoader(dataset=test_novel_dataset, batch_size=1, shuffle=False, drop_last=False)
     train_val_loader = torch.utils.data.DataLoader(dataset=train_val_dataset, batch_size=1, shuffle=False,
@@ -123,6 +83,14 @@ if __name__ == '__main__':
         model = MLP(dim=feat_dim,T=T).cuda()
     elif model_n == 'attention':
         model = TransformerEncoder(input_dim=feat_dim, hidden_dim=feat_dim, num_layers=config['model']['num_layers'], num_heads=config['model']['num_heads'], T=config['T']).cuda()
+
+    output_dir = args.output_dir or os.path.join('results', model_n, datetime.now().strftime("%Y%m%d-%H%M%S"))
+    os.makedirs(output_dir)
+    model_dir = os.path.join(output_dir, f'{split}_{T}.pth')
+    print(f'Run directory: {output_dir}')
+    output_config = yaml.dump(config)
+    with open(os.path.join(output_dir,'config.yaml'),'w') as file:
+        file.write(output_config)
 
     print(model)
 
@@ -136,7 +104,7 @@ if __name__ == '__main__':
     optimizer = torch.optim.Adam(model.parameters(), lr=config['training']['lr'], weight_decay=config['training']['weight_decay'])
     # optimizer = torch.optim.SGD(model.parameters(), lr=0.001, momentum=0.9, weight_decay=1e-5)
 
-    best_test_sr = 0
+    best_test_sr = -1.0
     for epoch in range(epochs):
 
         train_acc_num = 0
@@ -241,15 +209,12 @@ if __name__ == '__main__':
 
         if best_test_sr < (val_sr_num / len(train_val_dataset)):
             best_test_sr = val_sr_num / len(train_val_dataset)
-            model_dir = str(split)+'_'+str(T)+'.pth'
-            # model_dir = os.path.join('results',model_dir)
-            model_dir = os.path.join(output_dir,model_dir)
-            torch.save(model, model_dir)
+            torch.save(model.state_dict(), model_dir)
 
         print("best_val_sr: ", best_test_sr)
 
     #--------test-----------
-    model = torch.load(model_dir)
+    model.load_state_dict(torch.load(model_dir, map_location='cpu', weights_only=True))
     model.eval()
     print("-------test----------")
 

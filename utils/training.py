@@ -47,6 +47,7 @@ class Trainer(object):
     ):
         super().__init__()
         self.model = diffusion_model
+        self.training_model = diffusion_model
         self.ema = EMA(ema_decay)
         self.ema_model = copy.deepcopy(self.model)
         self.update_ema_every = update_ema_every
@@ -78,7 +79,7 @@ class Trainer(object):
     # -----------------------------------------------------------------------------#
 
     def train(self, n_train_steps, if_calculate_acc, args, scheduler, train_text_tensor):
-        self.model.train()
+        self.training_model.train()
         self.ema_model.train()
         losses1 = AverageMeter()
         self.optimizer.zero_grad()
@@ -110,7 +111,7 @@ class Trainer(object):
                     cond1['horizon'] = horizon_onehot1
 
                 x1 = img_tensors1.float()
-                x_output = self.model.module.loss(x1, cond1)
+                x_output = self.training_model(cond1, training_input=x1)
                 loss = 0
                 x_output = x_output[:, :, args.horizon_dim + args.class_dim:args.horizon_dim + args.class_dim + args.action_dim]
 
