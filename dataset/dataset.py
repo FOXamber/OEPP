@@ -25,6 +25,14 @@ def load_action_pool(root, split, pool):
         return json.load(f)
 
 
+def load_frames_features(path):
+    features = np.load(path, allow_pickle=True)
+    if hasattr(features, 'files'):
+        with features:
+            return features['frames_features']
+    return features['frames_features']
+
+
 class Video(torch.utils.data.Dataset):
     def __init__(self,
                  root,
@@ -65,8 +73,7 @@ class Video(torch.utils.data.Dataset):
             else:
                 name = f"{video_id['task_id_old']}_{video_id['vid']}.npy"
                 feature_root = os.environ.get('OEPP_CROSSTASK_S3D_ROOT', 'data/features/s3d')
-            with np.load(os.path.join(feature_root, name), allow_pickle=False) as features:
-                images = features['frames_features']
+            images = load_frames_features(os.path.join(feature_root, name))
         elif self.feat == 'videoclip':
             name = video_id['dataset'] + '_' + video_id['vid'] + '.npy'
             feature_root = os.environ.get('OEPP_VIDEOCLIP_ROOT', 'data/features/videoclip')
